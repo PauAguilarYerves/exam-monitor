@@ -4,6 +4,7 @@ import platform
 import socket
 import time
 import os
+import sys
 import json
 import threading
 from pathlib import Path
@@ -13,10 +14,11 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 try:
     import requests
 except ImportError:
-    import subprocess, sys
+    import subprocess
     subprocess.check_call([sys.executable, "-m", "pip", "install", "requests"])
     import requests
 
+AGENT_VERSION = "1.2.0"
 SERVER_URL = "http://192.168.6.74:5000"
 PC_NAME = socket.gethostname()
 STATE_FILE = Path(os.environ.get("TEMP", "/tmp")) / ".exam_last_seen.json"
@@ -366,15 +368,46 @@ def start_extension_listener():
         pass
 
 
+def check_for_update():
+    try:
+        res = requests.get(f"{SERVER_URL}/api/version", timeout=5)
+        if res.status_code != 200:
+            return
+        server_version = res.json().get("version", "")
+        if not server_version or server_version == AGENT_VERSION:
+            return
+        print(f"[UPDATE] {AGENT_VERSION} → {server_version}. Descargando...")
+        new_code = requests.get(f"{SERVER_URL}/api/agent", timeout=15).text
+        # Validar que el código es Python válido antes de sobreescribir
+        try:
+            compile(new_code, "agent.py", "exec")
+        except SyntaxError as e:
+            print(f"[UPDATE] Código inválido, abortando: {e}")
+            return
+        if len(new_code) < 500:
+            print("[UPDATE] Descarga incompleta, abortando.")
+            return
+        Path(__file__).write_text(new_code)
+        print(f"[UPDATE] Actualizado a {server_version}. Reiniciando...")
+        os.execv(sys.executable, [sys.executable, __file__] + sys.argv[1:])
+    except Exception as e:
+        print(f"[UPDATE] {e}")
+
+
 def main():
     threading.Thread(target=start_extension_listener, daemon=True).start()
-    print(f"[OK] Agente iniciado — PC: {PC_NAME} — Servidor: {SERVER_URL}")
+    print(f"[OK] Agente v{AGENT_VERSION} iniciado — PC: {PC_NAME} — Servidor: {SERVER_URL}")
+    check_for_update()
     last_seen = load_last_seen()
+    cycle = 0
     while True:
         urls, last_seen = collect_urls(last_seen)
         print(f"[{datetime.now().strftime('%H:%M:%S')}] {len(urls)} URLs — enviando al servidor")
         send_report(urls)
         save_last_seen(last_seen)
+        cycle += 1
+        if cycle % 120 == 0:  # comprueba actualización cada 10 minutos
+            check_for_update()
         time.sleep(INTERVAL)
 
 

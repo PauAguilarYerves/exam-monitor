@@ -1,6 +1,7 @@
-from flask import Flask, request, jsonify, render_template, session, redirect, make_response
+from flask import Flask, request, jsonify, render_template, session, redirect, make_response, send_file
 import sqlite3
 import os
+import re
 import csv
 import io
 from datetime import datetime
@@ -11,7 +12,16 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "exam-monitor-secret-key-2024")
 DB_PATH = Path(__file__).parent / "monitor.db"
 PASSWD_FILE = Path(__file__).parent / ".passwd"
+AGENT_PATH = Path(__file__).parent.parent / "agent" / "agent.py"
 DEFAULT_PASSWORD = "exammonitor"
+
+
+def get_agent_version():
+    try:
+        match = re.search(r'^AGENT_VERSION\s*=\s*["\'](.+?)["\']', AGENT_PATH.read_text(), re.MULTILINE)
+        return match.group(1) if match else "0.0.0"
+    except Exception:
+        return "0.0.0"
 
 
 def get_db():
@@ -78,6 +88,18 @@ def login():
 def logout():
     session.clear()
     return redirect("/login")
+
+
+@app.route("/api/version")
+def api_version():
+    return jsonify({"version": get_agent_version()})
+
+
+@app.route("/api/agent")
+def api_agent():
+    if not AGENT_PATH.exists():
+        return jsonify({"error": "not found"}), 404
+    return send_file(AGENT_PATH, mimetype="text/plain")
 
 
 @app.route("/api/report", methods=["POST"])
