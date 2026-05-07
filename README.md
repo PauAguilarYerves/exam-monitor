@@ -1,20 +1,38 @@
 # ExamMonitor
 
-Herramienta de monitorización de red para aulas de examen. Registra en tiempo real los dominios visitados por cada equipo de la red, detecta automáticamente el uso de inteligencias artificiales y presenta todo en un dashboard web accesible desde el PC del profesor.
+Herramienta de monitorización de red para aulas de examen. Registra en tiempo real los dominios visitados por cada equipo, detecta automáticamente el uso de inteligencias artificiales y lo presenta en un dashboard web centralizado en el PC del profesor.
+
+Monitoriza **todos los usuarios del sistema** — si un alumno cambia de cuenta durante el examen, el agente lo detecta igualmente.
+
+---
+
+## Instalación rápida (one-liner)
+
+**En el PC del profesor:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/PauAguilarYerves/ExamMonitor/main/install.sh | sudo bash
+```
+Elige opción **1 (Servidor)**.
+
+**En cada PC de alumno:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/PauAguilarYerves/ExamMonitor/main/install.sh | sudo bash
+```
+Elige opción **2 (Agente)** e introduce la IP del PC del profesor.
 
 ---
 
 ## Requisitos
 
 ### PC del profesor (servidor)
-- Linux (cualquier distro) o Windows
+- Linux (cualquier distro)
 - Python 3.8+
-- Acceso a la red del aula
+- Puerto 5000 accesible en la red del aula
 
 ### PCs de alumnos (agentes)
-- Linux Mint / Ubuntu (recomendado)
+- Linux Mint / Ubuntu
 - Python 3.8+
-- Acceso SSH o físico para la instalación inicial
+- Acceso SSH o físico para la instalación inicial (una sola vez)
 
 ---
 
@@ -26,14 +44,14 @@ Herramienta de monitorización de red para aulas de examen. Registra en tiempo r
 [PC Alumno N] ──┘
 ```
 
-Cada PC de alumno corre un agente en background que:
-1. Captura consultas DNS en tiempo real mediante `dnsmasq`
-2. Lee el historial del navegador como respaldo
-3. Envía los datos al servidor del profesor cada 15 segundos
+Cada agente corre como servicio del sistema (`root`) y:
+1. Captura consultas DNS en tiempo real mediante `dnsmasq` (todos los usuarios)
+2. Lee el historial de Chrome y Firefox de **todos los usuarios** del sistema
+3. Envía los datos al servidor cada 15 segundos
 
 ---
 
-## Instalación
+## Instalación manual
 
 ### 1. Servidor (PC del profesor)
 
@@ -43,7 +61,7 @@ cd server/
 python3 server.py
 ```
 
-El dashboard queda disponible en `http://localhost:5000`
+Dashboard disponible en `http://localhost:5000`
 
 ---
 
@@ -55,79 +73,64 @@ El dashboard queda disponible en `http://localhost:5000`
 scp -r agent/ usuario@IP_ALUMNO:/tmp/agent/
 ```
 
-**Paso 2 — Ejecutar el script de configuración (una sola vez):**
+**Paso 2 — Configuración inicial (una sola vez por PC):**
 
 ```bash
 sudo bash /tmp/agent/setup_linux.sh
 ```
 
-Esto hace:
-- Desactiva DNS sobre HTTPS (DoH) en Chrome, Chromium y Firefox
-- Instala y configura `dnsmasq` como DNS local con logging
-- Redirige el DNS del sistema por `dnsmasq`
+Esto:
+- Desactiva DoH en Chrome, Chromium y Firefox mediante políticas del sistema
+- Instala `dnsmasq` con logging en `/var/log/exam-dns.log`
+- Redirige el DNS del sistema por `dnsmasq` (upstream: 8.8.8.8)
 
-**Paso 3 — Instalar el agente como servicio:**
-
-Edita primero la línea `SERVER_URL` en `agent/agent.py` con la IP del PC del profesor:
+**Paso 3 — Editar IP del servidor en `agent.py`:**
 
 ```python
 SERVER_URL = "http://192.168.X.X:5000"
 ```
 
+**Paso 4 — Instalar como servicio:**
+
 ```bash
 sudo bash /tmp/agent/install_linux.sh
 ```
 
-El agente arranca automáticamente al encender el PC.
+El agente arranca automáticamente al encender el PC y se reinicia si cae.
 
 ---
 
-### 3. Agentes en Windows (PCs de alumnos)
+### 3. Agentes en Windows
 
-**Paso 1 — Instalar Python** desde [python.org](https://python.org) marcando "Add Python to PATH".
-
-**Paso 2 — Copiar la carpeta `agent/`** al PC por USB o red compartida.
-
-**Paso 3 — Ejecutar como Administrador:**
-
-```powershell
-.\setup_windows.ps1
-```
-
-Esto desactiva DoH en Chrome, Edge y Firefox mediante políticas de registro.
-
-**Paso 4 — Editar `agent.py`** con la IP del profesor e instalar:
-
-```powershell
-.\install_windows.bat
-```
+> ⚠️ **En desarrollo** — el soporte para Windows está en progreso. La captura DNS vía `ipconfig /displaydns` es parcialmente funcional pero Chrome y Edge pueden ignorar las políticas de DoH según la versión. Se recomienda usar Linux Mint en los PCs de alumnos.
 
 ---
 
 ## Uso durante el examen
 
 1. Abre el dashboard en `http://localhost:5000`
-2. Pulsa **Borrar todo** para limpiar el historial previo
-3. Los PCs aparecen en el panel lateral con punto verde (online) o gris (offline)
-4. Las visitas a IAs aparecen marcadas en rojo con la etiqueta **IA**
-5. Usa el filtro **Solo alertas IA** para ver únicamente los equipos sospechosos
+2. Pulsa **Borrar todo** para iniciar la sesión limpia
+3. Los PCs aparecen en el panel lateral con **punto verde** (online) o **gris** (offline)
+4. Las visitas a IAs se marcan en rojo con el badge **IA**
+5. Usa **Solo alertas IA** para filtrar solo los equipos sospechosos
 
 ### Interpretar el dashboard
 
 | Indicador | Significado |
 |---|---|
 | Punto verde | Agente activo, PC encendido |
-| Punto gris | Agente caído o PC apagado |
-| Badge rojo **IA** | Visita a herramienta de IA detectada |
-| Contador "Alertas IA" | Total de visitas sospechosas en la sesión |
+| Punto gris | Sin heartbeat — PC apagado o agente caído (sospechoso) |
+| Badge rojo **IA** | Dominio de IA detectado |
+| Usuario / IP | Cuenta del SO que generó la visita + IP del equipo |
+| Contador "Alertas IA" | Total de accesos a IA en la sesión actual |
 
 ---
 
 ## IAs detectadas automáticamente
 
-El sistema detecta cualquier dominio `.ai` y además:
+Cualquier dominio con TLD **`.ai`** más:
 
-ChatGPT, Claude, Gemini, Copilot, Grok, Perplexity, Mistral, HuggingFace, Poe, DeepSeek, Character.ai, Phind, Blackbox, Codeium, Tabnine, You.com, Groq, Cohere, WolframAlpha, Writesonic, Jasper, y cualquier dominio nuevo con TLD `.ai`.
+ChatGPT · Claude · Gemini · Copilot · Grok · Perplexity · Mistral · HuggingFace · Poe · DeepSeek · Character.ai · Phind · Blackbox · Codeium · Tabnine · You.com · Groq · Cohere · WolframAlpha · Writesonic · Jasper · Meta AI · Llama
 
 ---
 
@@ -135,35 +138,36 @@ ChatGPT, Claude, Gemini, Copilot, Grok, Perplexity, Mistral, HuggingFace, Poe, D
 
 ```
 exam-monitor/
+├── install.sh                    # Instalador one-liner
 ├── agent/
-│   ├── agent.py              # Agente de monitorización (Linux + Windows)
-│   ├── setup_linux.sh        # Configuración inicial Linux
-│   ├── setup_windows.ps1     # Configuración inicial Windows
-│   ├── install_linux.sh      # Instala agente como servicio systemd
-│   └── install_windows.bat   # Instala agente como tarea programada
+│   ├── agent.py                  # Agente (Linux + Windows parcial)
+│   ├── setup_linux.sh            # Configuración DNS + políticas Linux
+│   ├── setup_windows.ps1         # Configuración políticas Windows (en desarrollo)
+│   ├── install_linux.sh          # Instala servicio systemd
+│   └── install_windows.bat       # Instala tarea programada Windows (en desarrollo)
 └── server/
-    ├── server.py             # Servidor Flask + API REST
-    ├── requirements.txt      # Dependencias Python
+    ├── server.py                 # Servidor Flask + API REST
+    ├── requirements.txt
     └── templates/
-        └── dashboard.html    # Dashboard web
+        └── dashboard.html        # Dashboard web
 ```
-
----
-
-## Limitaciones conocidas
-
-- **Móviles personales**: no cubiertos. Solución: retirar dispositivos antes del examen.
-- **Contenido HTTPS**: solo se registra el dominio, no el contenido de las búsquedas (cifrado de extremo a extremo).
-- **Windows + DoH**: Chrome puede resistir la desactivación de DoH en algunas versiones. Linux es más fiable.
 
 ---
 
 ## Compatibilidad
 
-| Sistema | Agente | Monitorización DNS | Historial navegador |
-|---|---|---|---|
-| Linux Mint / Ubuntu | ✓ | ✓ dnsmasq | ✓ Chrome/Firefox |
-| Windows 10/11 | ✓ | Parcial | ✓ (con retraso) |
+| Sistema | Estado | DNS tiempo real | Historial navegador | Multi-usuario |
+|---|---|---|---|---|
+| Linux Mint / Ubuntu | ✅ Estable | ✅ dnsmasq | ✅ Chrome / Firefox | ✅ Todos los usuarios |
+| Windows 10/11 | 🚧 En desarrollo | ⚠️ Parcial (DoH) | ⚠️ Con retraso | ❌ Solo usuario activo |
+
+---
+
+## Limitaciones conocidas
+
+- **Móviles y tablets**: no cubiertos por esta herramienta. Solución: retirar dispositivos al inicio del examen.
+- **Contenido HTTPS**: se registra el dominio visitado, no el contenido (cifrado extremo a extremo).
+- **Windows**: la desactivación de DoH no es fiable en todas las versiones de Chrome/Edge.
 
 ---
 

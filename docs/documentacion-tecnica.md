@@ -20,6 +20,8 @@ ExamMonitor es una herramienta de monitorización de red diseñada para entornos
 
 **Requisito fundamental:** los PCs del aula deben ser propiedad del centro educativo, no dispositivos personales de los alumnos.
 
+**Cobertura multi-usuario:** el agente corre como `root` y monitoriza **todos los usuarios del sistema** simultáneamente. Si un alumno cambia de cuenta durante el examen, el agente lo detecta igualmente.
+
 ---
 
 ## 2. Arquitectura
@@ -31,14 +33,14 @@ ExamMonitor es una herramienta de monitorización de red diseñada para entornos
 │  ┌──────────────┐    heartbeat + URLs    ┌───────────┐  │
 │  │  PC Alumno   │ ──────────────────────► │ Servidor  │  │
 │  │  (agente)    │        HTTP POST        │ (Flask)   │  │
-│  └──────────────┘                        └─────┬─────┘  │
+│  └──────┬───────┘                        └─────┬─────┘  │
 │         │                                      │        │
-│  ┌──────▼──────┐                         ┌─────▼─────┐  │
-│  │  dnsmasq    │                         │  SQLite   │  │
-│  │  (DNS log)  │                         │  monitor  │  │
-│  └─────────────┘                         └─────┬─────┘  │
-│                                                │        │
-│                                          ┌─────▼─────┐  │
+│  ┌──────▼──────┐    ┌─────────────┐      ┌─────▼─────┐  │
+│  │  dnsmasq    │    │ /home/user1 │      │  SQLite   │  │
+│  │  (DNS log)  │    │ /home/user2 │      │  monitor  │  │
+│  └─────────────┘    │ /home/userN │      └─────┬─────┘  │
+│                     │ (historial) │            │        │
+│                     └─────────────┘      ┌─────▼─────┐  │
 │                                          │ Dashboard │  │
 │                                          │   Web     │  │
 │                                          └───────────┘  │
@@ -51,24 +53,37 @@ ExamMonitor es una herramienta de monitorización de red diseñada para entornos
 
 ### 3.1 Agente (`agent/agent.py`)
 
-Proceso Python que corre en background en cada PC de alumno.
+Proceso Python que corre en background como **root** en cada PC de alumno.
 
 **Responsabilidades:**
-- Leer el log de dnsmasq en tiempo real (Linux)
-- Leer el historial de Chrome/Firefox como respaldo
+- Leer el log de dnsmasq en tiempo real (todos los usuarios del sistema)
+- Leer el historial de Chrome/Firefox de **todos los usuarios** del sistema como respaldo
 - Enviar datos al servidor cada 15 segundos
-- Enviar heartbeat aunque no haya URLs nuevas
+- Enviar heartbeat aunque no haya URLs nuevas (para detectar PCs offline)
 - Exponer un servidor HTTP local en puerto 8765 (para extensiones futuras)
 
 **Variables configurables:**
 ```python
-SERVER_URL = "http://IP_PROFESOR:5000"   # IP del servidor
-INTERVAL = 15                             # Segundos entre envíos
+SERVER_URL = "http://IP_PROFESOR:5000"    # IP del servidor
+INTERVAL = 15                              # Segundos entre envíos
 DNS_LOG_LINUX = Path("/var/log/exam-dns.log")  # Log de dnsmasq
+STATE_FILE = Path("/tmp/.exam_last_seen.json") # Estado persistente
 ```
 
 **Estado persistente:**
 El agente guarda en `/tmp/.exam_last_seen.json` la posición del log DNS y los timestamps del historial del navegador para evitar reenvíos duplicados.
+
+**Funciones principales:**
+
+| Función | Descripción |
+|---|---|
+| `get_all_users()` | Itera `pwd.getpwall()` y devuelve todos los usuarios con home en `/home/` |
+| `get_browser_paths_for_user(username, home)` | Devuelve rutas a historiales Chrome/Chromium/Firefox de un usuario |
+| `read_dnsmasq_log(last_pos)` | Lee nuevas líneas del log DNS desde la última posición |
+| `read_chrome_history(db_path, since_ts)` | Copia y consulta SQLite de Chrome/Chromium |
+| `read_firefox_history(db_path, since_ts)` | Copia y consulta SQLite de Firefox |
+| `collect_urls(last_seen)` | Orquesta la captura DNS + historial de todos los usuarios |
+| `send_report(urls)` | POST al servidor (siempre, incluso con 0 URLs para heartbeat) |
 
 ---
 
@@ -93,13 +108,15 @@ Aplicación Flask que recibe datos de los agentes y sirve el dashboard.
 Interfaz web SPA (Single Page Application) sin dependencias externas.
 
 **Funcionalidades:**
-- Panel lateral con estado online/offline de cada PC
+- Barra de estadísticas: PCs online, URLs registradas, alertas IA, total PCs
+- Panel lateral con estado online/offline de cada PC (verde < 40 s, gris = offline)
 - Tabla de visitas con usuario, IP, URL y hora
+- Badge **IA** en rojo para dominios de inteligencia artificial
 - Filtro por PC y búsqueda por texto
 - Filtro "Solo alertas IA"
 - Contador de alertas en tiempo real
 - Auto-refresco cada 8 segundos
-- Botón para borrar historial (inicio de sesión de examen)
+- Botón **Borrar todo** para iniciar sesión limpia de examen
 
 **Detección de IA:**
 ```javascript
@@ -116,7 +133,7 @@ const SUSPICIOUS_KEYWORDS = ["chatgpt", "openai", "claude", "anthropic",
 
 ### 3.4 Setup Linux (`agent/setup_linux.sh`)
 
-Script de configuración inicial para PCs con Linux Mint/Ubuntu.
+Script de configuración inicial para PCs con Linux Mint/Ubuntu. Se ejecuta **una sola vez** por PC.
 
 **Acciones:**
 1. Crea política Chrome en `/etc/opt/chrome/policies/managed/exam-monitor.json`
@@ -125,6 +142,7 @@ Script de configuración inicial para PCs con Linux Mint/Ubuntu.
 4. Instala `dnsmasq` con logging en `/var/log/exam-dns.log`
 5. Desactiva `systemd-resolved` y redirige DNS por dnsmasq
 6. Configura DNS upstream: `8.8.8.8` y `8.8.4.4`
+7. Configura logrotate para mantener permisos `644` tras reinicio de dnsmasq
 
 **Política de navegadores (DoH desactivado):**
 ```json
@@ -134,23 +152,25 @@ Script de configuración inicial para PCs con Linux Mint/Ubuntu.
 }
 ```
 
+> `BuiltInDnsClientEnabled: false` es necesario para que Chrome no use su propio resolvedor DNS interno y pase las consultas por el sistema operativo (dnsmasq).
+
 ---
 
 ## 4. Flujo de datos
 
-### 4.1 Captura DNS (Linux)
+### 4.1 Captura DNS (Linux) — todos los usuarios
 
 ```
-Alumno abre youtube.com
+Alumno (cualquier cuenta) abre chatgpt.com
         │
         ▼
-Firefox/Chrome consulta DNS
+Firefox/Chrome consulta DNS del sistema
         │
         ▼
 dnsmasq (127.0.0.1) resuelve y registra en /var/log/exam-dns.log
         │
         ▼
-agente lee nuevas líneas del log (seek a última posición)
+agente (root) lee nuevas líneas del log (seek a última posición)
         │
         ▼ filtra ruido (CDNs, telemetría, etc.)
         │
@@ -158,7 +178,19 @@ agente lee nuevas líneas del log (seek a última posición)
 POST /api/report → servidor → SQLite
 ```
 
-### 4.2 Formato del log dnsmasq
+### 4.2 Captura historial navegador — multi-usuario
+
+```
+Cada ciclo (15 s):
+  para cada usuario en /home/*:
+    para cada navegador (Chrome, Chromium, Firefox):
+      copia temporal del SQLite de historial
+      consulta visitas nuevas desde último timestamp
+      añade browser_user=username a cada URL
+  envía batch al servidor
+```
+
+### 4.3 Formato del log dnsmasq
 
 ```
 May  7 10:23:01 dnsmasq[1234]: query[A] youtube.com from 127.0.0.1
@@ -167,14 +199,15 @@ May  7 10:23:01 dnsmasq[1234]: reply youtube.com is 142.250.184.46
 
 El agente extrae el dominio de las líneas `query[A]` y `query[AAAA]`, deduplica por dominio dentro de cada ciclo y filtra dominios de infraestructura.
 
-### 4.3 Filtro de ruido
+### 4.4 Filtro de ruido
 
 Se filtran dominios de:
-- Microsoft/Windows (telemetría, actualizaciones)
+- Microsoft/Windows (telemetría, actualizaciones, Office)
 - Google CDN (googleapis, gstatic, googlevideo)
 - CDNs de redes sociales (fbcdn.net, ytimg.com, twimg.com)
-- Infraestructura de certificados (digicert, ocsp)
+- Infraestructura de certificados (digicert, ocsp, crl)
 - Apple, Amazon AWS, Cloudflare CDN
+- Ubuntu snaps y conectividad
 
 ---
 
@@ -194,7 +227,8 @@ Recibe el heartbeat y URLs del agente.
     {
       "url": "https://chatgpt.com",
       "title": "ChatGPT",
-      "visited_at": "2026-05-07T10:23:01.123456"
+      "visited_at": "2026-05-07T10:23:01.123456",
+      "browser_user": "alumno02"
     }
   ]
 }
@@ -205,7 +239,7 @@ Recibe el heartbeat y URLs del agente.
 {"ok": true}
 ```
 
-**Deduplicación:** el servidor comprueba `(pc, url)` antes de insertar. Si ya existe la combinación en la sesión actual, la descarta.
+**Deduplicación:** el servidor comprueba `(pc, url)` antes de insertar. Si ya existe la combinación en la sesión actual, la descarta. El campo `browser_user` permite identificar qué cuenta del sistema generó la visita cuando difiere del usuario principal.
 
 ---
 
@@ -256,11 +290,11 @@ SQLite en `server/monitor.db`.
 | id | INTEGER PK | Identificador único |
 | pc | TEXT | Hostname del equipo |
 | ip | TEXT | IP del equipo |
-| user | TEXT | Usuario del SO |
+| user | TEXT | Usuario del SO (cuenta principal) |
 | url | TEXT | URL visitada |
 | title | TEXT | Título/dominio |
 | visited_at | TEXT | Timestamp de la visita |
-| received_at | TEXT | Timestamp de recepción |
+| received_at | TEXT | Timestamp de recepción en el servidor |
 
 ### Tabla `heartbeats`
 
@@ -268,10 +302,10 @@ SQLite en `server/monitor.db`.
 |---|---|---|
 | pc | TEXT PK | Hostname del equipo |
 | ip | TEXT | IP actual |
-| user | TEXT | Usuario actual |
+| user | TEXT | Usuario activo actual |
 | last_seen | TEXT | Último heartbeat recibido |
 
-**Un PC se considera online** si `last_seen` es de hace menos de 40 segundos.
+**Un PC se considera online** si `last_seen` es de hace menos de 40 segundos (el agente envía cada 15 s, margen de dos ciclos perdidos).
 
 ---
 
@@ -296,6 +330,10 @@ SQLite en `server/monitor.db`.
 - Capturas de pantalla
 - Pulsaciones de teclado
 
+### Visibilidad para el alumno
+
+El agente corre como servicio `root` (`exammonitor-agent`) sin interfaz gráfica. Las políticas de navegador se aplican silenciosamente. El alumno no recibe ninguna notificación visible.
+
 ---
 
 ## 8. Limitaciones técnicas
@@ -306,11 +344,15 @@ El tráfico HTTPS está cifrado. El sistema solo puede ver el **dominio** al que
 
 ### DNS sobre HTTPS (DoH)
 
-Los navegadores modernos usan DoH por defecto, resolviendo DNS directamente sin pasar por el sistema operativo. El script `setup_linux.sh` desactiva DoH mediante políticas del sistema. En Windows la desactivación es menos fiable según la versión del navegador.
+Los navegadores modernos usan DoH por defecto, resolviendo DNS directamente sin pasar por el sistema operativo. El script `setup_linux.sh` desactiva DoH mediante políticas del sistema con dos claves:
+- `DnsOverHttpsMode: "off"` — desactiva DoH
+- `BuiltInDnsClientEnabled: false` — fuerza al navegador a usar el DNS del sistema
+
+En Windows la desactivación es menos fiable según la versión del navegador. Por eso Windows se considera **en desarrollo**.
 
 ### Retraso en historial del navegador
 
-Chrome y Firefox escriben al historial SQLite de forma asíncrona, con un retraso de 1-5 minutos. La monitorización DNS es en tiempo real; el historial del navegador actúa como respaldo.
+Chrome y Firefox escriben al historial SQLite de forma asíncrona, con un retraso de 1-5 minutos. La monitorización DNS es en tiempo real; el historial del navegador actúa como respaldo y confirmación.
 
 ### Cobertura por SO
 
@@ -319,6 +361,12 @@ Chrome y Firefox escriben al historial SQLite de forma asíncrona, con un retras
 | DNS tiempo real | ✓ dnsmasq | Limitado (DoH) |
 | Historial navegador | ✓ | ✓ (con retraso) |
 | Política DoH fiable | ✓ | Parcial |
+| Soporte multi-usuario | ✓ Todos los usuarios | ✗ Solo usuario activo |
+| Estado general | **Estable** | **En desarrollo** |
+
+### Móviles y tablets
+
+No cubiertos. Solución: retirar dispositivos al inicio del examen.
 
 ---
 
@@ -328,10 +376,10 @@ Chrome y Firefox escriben al historial SQLite de forma asíncrona, con un retras
 
 ```bash
 # Verificar que el agente corre
-sudo systemctl status exam-monitor
+sudo systemctl status exammonitor-agent
 
 # Ver logs del agente
-sudo journalctl -u exam-monitor -f
+sudo journalctl -u exammonitor-agent -f
 
 # Comprobar conectividad con el servidor
 curl http://IP_PROFESOR:5000/api/data
@@ -376,5 +424,31 @@ kill -9 PID
 
 ```bash
 rm -f /tmp/.exam_last_seen.json
-sudo systemctl restart exam-monitor
+sudo systemctl restart exammonitor-agent
+```
+
+### Un PC aparece offline pero está encendido
+
+El agente puede haberse caído. El servicio tiene `Restart=always` con un retraso de 10 s.
+
+```bash
+sudo systemctl status exammonitor-agent
+sudo journalctl -u exammonitor-agent --since "5 minutes ago"
+```
+
+### Chrome sigue usando DoH (no aparecen dominios en DNS)
+
+Verificar que la política se ha aplicado correctamente:
+
+```bash
+# Comprobar que existe el archivo de política
+cat /etc/opt/chrome/policies/managed/exam-monitor.json
+
+# En Chrome, abrir chrome://policy y buscar DnsOverHttpsMode
+```
+
+Si Chrome se instaló después del `setup_linux.sh`, volver a ejecutarlo:
+
+```bash
+sudo bash /opt/exammonitor/agent/setup_linux.sh
 ```
