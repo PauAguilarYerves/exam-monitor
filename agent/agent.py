@@ -42,7 +42,7 @@ def get_username():
 
 PC_IP = get_local_ip()
 PC_USER = get_username()
-INTERVAL = 15  # segundos entre cada envío
+INTERVAL = 5  # segundos entre cada envío
 
 
 def get_system():
