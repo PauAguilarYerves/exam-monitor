@@ -30,18 +30,44 @@ def get_local_ip():
         s.close()
         return ip
     except Exception:
-        return "desconocida"
+        return ""
 
 
 def get_username():
     try:
-        return os.environ.get("USER") or os.environ.get("USERNAME") or os.getlogin()
+        user = os.environ.get("USER") or os.environ.get("USERNAME")
+        if user:
+            return user
+        if get_system() == "Linux":
+            import pwd as _pwd
+            return _pwd.getpwuid(os.getuid()).pw_name
+        return os.getlogin()
     except Exception:
-        return "desconocido"
+        return ""
 
 
-PC_IP = get_local_ip()
-PC_USER = get_username()
+_cached_ip = ""
+_cached_user = ""
+
+
+def get_pc_ip():
+    global _cached_ip
+    ip = get_local_ip()
+    if ip:
+        _cached_ip = ip
+    return _cached_ip or "desconocida"
+
+
+def get_pc_user():
+    global _cached_user
+    user = get_username()
+    if user:
+        _cached_user = user
+    return _cached_user or "desconocido"
+
+
+PC_IP = get_pc_ip()
+PC_USER = get_pc_user()
 INTERVAL = 5  # segundos entre cada envío
 
 
@@ -302,7 +328,7 @@ def send_report(urls):
     try:
         requests.post(
             f"{SERVER_URL}/api/report",
-            json={"pc": PC_NAME, "ip": PC_IP, "user": PC_USER, "urls": urls},
+            json={"pc": PC_NAME, "ip": get_pc_ip(), "user": get_pc_user(), "urls": urls},
             timeout=5
         )
     except Exception as e:
