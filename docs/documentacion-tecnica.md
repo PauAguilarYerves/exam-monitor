@@ -58,14 +58,16 @@ Proceso Python que corre en background como **root** en cada PC de alumno.
 **Responsabilidades:**
 - Leer el log de dnsmasq en tiempo real (todos los usuarios del sistema)
 - Leer el historial de Chrome/Firefox de **todos los usuarios** del sistema como respaldo
-- Enviar datos al servidor cada 15 segundos
+- Enviar datos al servidor cada **5 segundos**
 - Enviar heartbeat aunque no haya URLs nuevas (para detectar PCs offline)
+- Auto-actualizarse al arrancar y cada 10 minutos si el servidor tiene una versión más nueva
 - Exponer un servidor HTTP local en puerto 8765 (para extensiones futuras)
 
 **Variables configurables:**
 ```python
+AGENT_VERSION = "1.2.0"                   # Versión del agente (para auto-update)
 SERVER_URL = "http://IP_PROFESOR:5000"    # IP del servidor
-INTERVAL = 15                              # Segundos entre envíos
+INTERVAL = 5                              # Segundos entre envíos
 DNS_LOG_LINUX = Path("/var/log/exam-dns.log")  # Log de dnsmasq
 STATE_FILE = Path("/tmp/.exam_last_seen.json") # Estado persistente
 ```
@@ -84,6 +86,8 @@ El agente guarda en `/tmp/.exam_last_seen.json` la posición del log DNS y los t
 | `read_firefox_history(db_path, since_ts)` | Copia y consulta SQLite de Firefox |
 | `collect_urls(last_seen)` | Orquesta la captura DNS + historial de todos los usuarios |
 | `send_report(urls)` | POST al servidor (siempre, incluso con 0 URLs para heartbeat) |
+| `check_for_update()` | Compara versión con el servidor y se auto-actualiza si hay una más nueva |
+| `get_pc_ip()` / `get_pc_user()` | Detectan IP y usuario con caché — robustos ante arranques sin red |
 
 ---
 
@@ -93,13 +97,20 @@ Aplicación Flask que recibe datos de los agentes y sirve el dashboard.
 
 **Endpoints:**
 
-| Método | Ruta | Descripción |
-|---|---|---|
-| POST | `/api/report` | Recibe URLs + heartbeat del agente |
-| GET | `/api/data` | Devuelve las últimas 500 visitas |
-| GET | `/api/pcs` | Devuelve estado de todos los PCs |
-| POST | `/api/clear` | Borra todo el historial |
-| GET | `/` | Sirve el dashboard HTML |
+| Método | Ruta | Auth | Descripción |
+|---|---|---|---|
+| POST | `/api/report` | No | Recibe URLs + heartbeat del agente |
+| GET | `/api/version` | No | Devuelve la versión actual del agente |
+| GET | `/api/agent` | No | Sirve `agent.py` para auto-update |
+| GET | `/api/data` | Sí | Devuelve las últimas 500 visitas |
+| GET | `/api/pcs` | Sí | Devuelve estado de todos los PCs |
+| GET | `/api/export` | Sí | Descarga todo el historial como CSV |
+| POST | `/api/clear` | Sí | Borra todo el historial |
+| GET | `/login` | No | Página de acceso |
+| GET | `/logout` | No | Cierra sesión |
+| GET | `/` | Sí | Sirve el dashboard HTML |
+
+> Los endpoints sin auth son accesibles por los agentes desde los PCs de alumnos. Los endpoints con auth requieren sesión activa (login con contraseña).
 
 ---
 
@@ -112,11 +123,14 @@ Interfaz web SPA (Single Page Application) sin dependencias externas.
 - Panel lateral con estado online/offline de cada PC (verde < 40 s, gris = offline)
 - Tabla de visitas con usuario, IP, URL y hora
 - Badge **IA** en rojo para dominios de inteligencia artificial
+- **Notificaciones emergentes (toasts)** cuando se detecta una nueva IA en tiempo real
 - Filtro por PC y búsqueda por texto
 - Filtro "Solo alertas IA"
-- Contador de alertas en tiempo real
-- Auto-refresco cada 8 segundos
+- Contador de alertas en tiempo real con parpadeo al recibir nueva alerta
+- Auto-refresco cada **3 segundos**
 - Botón **Borrar todo** para iniciar sesión limpia de examen
+- Botón **Exportar CSV** para descargar el historial completo como evidencia
+- Botón **Salir** para cerrar sesión
 
 **Detección de IA:**
 ```javascript
@@ -181,7 +195,7 @@ POST /api/report → servidor → SQLite
 ### 4.2 Captura historial navegador — multi-usuario
 
 ```
-Cada ciclo (15 s):
+Cada ciclo (5 s):
   para cada usuario en /home/*:
     para cada navegador (Chrome, Chromium, Firefox):
       copia temporal del SQLite de historial
@@ -305,7 +319,7 @@ SQLite en `server/monitor.db`.
 | user | TEXT | Usuario activo actual |
 | last_seen | TEXT | Último heartbeat recibido |
 
-**Un PC se considera online** si `last_seen` es de hace menos de 40 segundos (el agente envía cada 15 s, margen de dos ciclos perdidos).
+**Un PC se considera online** si `last_seen` es de hace menos de 40 segundos (el agente envía cada 5 s, margen amplio para absorber picos de carga).
 
 ---
 
@@ -330,9 +344,26 @@ SQLite en `server/monitor.db`.
 - Capturas de pantalla
 - Pulsaciones de teclado
 
+### Autenticación del dashboard
+
+El dashboard requiere contraseña para acceder. Por defecto es `exammonitor`. Se puede cambiar creando el fichero `server/.passwd` con la nueva contraseña.
+
+Los endpoints `/api/report`, `/api/version` y `/api/agent` no requieren autenticación para que los agentes puedan operar sin sesión.
+
+### Auto-actualización del agente
+
+El agente comprueba `GET /api/version` al arrancar y cada 10 minutos. Si la versión del servidor es distinta a `AGENT_VERSION`, descarga `GET /api/agent`, valida la sintaxis con `compile()` y se reemplaza con `os.execv()` (mismo PID, systemd no detecta el reinicio). Si la descarga falla o el código tiene errores, el agente sigue con la versión anterior.
+
 ### Visibilidad para el alumno
 
-El agente corre como servicio `root` (`network-sync`) sin interfaz gráfica. Las políticas de navegador se aplican silenciosamente. El alumno no recibe ninguna notificación visible.
+El agente corre como servicio `root` (`network-sync`) sin interfaz gráfica. El nombre del servicio y los ficheros de configuración usan nombres genéricos de infraestructura de red:
+
+| Artefacto | Nombre visible |
+|---|---|
+| Servicio systemd | `network-sync` |
+| Descripción | `Network Synchronization Service` |
+| Config dnsmasq | `/etc/dnsmasq.d/dns-cache.conf` |
+| Política Chrome | `/etc/opt/chrome/policies/managed/network-policy.json` |
 
 ---
 

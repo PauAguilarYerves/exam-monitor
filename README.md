@@ -92,7 +92,8 @@ Epoptes ejecuta el comando en todos los equipos del aula simultáneamente. En 1-
 Cada agente corre como servicio del sistema (`root`) y:
 1. Captura consultas DNS en tiempo real mediante `dnsmasq` (todos los usuarios)
 2. Lee el historial de Chrome y Firefox de **todos los usuarios** del sistema
-3. Envía los datos al servidor cada 15 segundos
+3. Envía los datos al servidor cada **5 segundos**
+4. Se **auto-actualiza** al arrancar y cada 10 minutos si el servidor tiene una versión más nueva
 
 ---
 
