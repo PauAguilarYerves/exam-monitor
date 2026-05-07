@@ -130,13 +130,29 @@ El agente arranca automáticamente al encender el PC y se reinicia si cae.
 
 ---
 
+## Acceso al dashboard
+
+El dashboard está protegido con contraseña.
+
+- **Contraseña por defecto:** `exammonitor`
+- **Cambiar contraseña:** crea el fichero `server/.passwd` con la nueva contraseña (una línea, sin espacios)
+
+```bash
+echo "mi_nueva_contraseña" > /opt/exammonitor/server/.passwd
+sudo systemctl restart exammonitor-server
+```
+
+---
+
 ## Uso durante el examen
 
-1. Abre el dashboard en `http://localhost:5000`
+1. Abre el dashboard en `http://localhost:5000` e introduce la contraseña
 2. Pulsa **Borrar todo** para iniciar la sesión limpia
 3. Los PCs aparecen en el panel lateral con **punto verde** (online) o **gris** (offline)
 4. Las visitas a IAs se marcan en rojo con el badge **IA**
-5. Usa **Solo alertas IA** para filtrar solo los equipos sospechosos
+5. Cuando se detecta una IA nueva, aparece una **notificación emergente** en la esquina superior derecha con el nombre del PC y el dominio
+6. Usa **Solo alertas IA** para filtrar solo los equipos sospechosos
+7. Al terminar el examen, pulsa **Exportar CSV** para guardar el historial completo como evidencia
 
 ### Interpretar el dashboard
 
@@ -145,8 +161,10 @@ El agente arranca automáticamente al encender el PC y se reinicia si cae.
 | Punto verde | Agente activo, PC encendido |
 | Punto gris | Sin heartbeat — PC apagado o agente caído (sospechoso) |
 | Badge rojo **IA** | Dominio de IA detectado |
+| Notificación emergente | Nueva IA detectada en tiempo real — muestra PC y dominio |
 | Usuario / IP | Cuenta del SO que generó la visita + IP del equipo |
 | Contador "Alertas IA" | Total de accesos a IA en la sesión actual |
+| Botón **Exportar CSV** | Descarga todo el historial de la sesión como fichero CSV |
 
 ---
 
@@ -172,8 +190,10 @@ exam-monitor/
 └── server/
     ├── server.py                 # Servidor Flask + API REST
     ├── requirements.txt
+    ├── .passwd                   # Contraseña del dashboard (opcional, se crea manualmente)
     └── templates/
-        └── dashboard.html        # Dashboard web
+        ├── dashboard.html        # Dashboard web
+        └── login.html            # Página de acceso
 ```
 
 ---
