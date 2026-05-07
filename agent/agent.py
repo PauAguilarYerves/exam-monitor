@@ -49,42 +49,59 @@ def get_system():
     return platform.system()
 
 
-def get_chrome_path():
-    s = get_system()
-    if s == "Linux":
-        return Path.home() / ".config/google-chrome/Default/History"
-    elif s == "Windows":
-        return Path(os.environ["LOCALAPPDATA"]) / "Google/Chrome/User Data/Default/History"
-    return None
-
-
-def get_chromium_path():
-    s = get_system()
-    if s == "Linux":
-        return Path.home() / ".config/chromium/Default/History"
-    elif s == "Windows":
-        return Path(os.environ["LOCALAPPDATA"]) / "Chromium/User Data/Default/History"
-    return None
-
-
-def get_firefox_path():
-    s = get_system()
-    if s == "Linux":
-        firefox_dir = Path.home() / ".mozilla/firefox"
-    elif s == "Windows":
-        firefox_dir = Path(os.environ["APPDATA"]) / "Mozilla/Firefox/Profiles"
+def get_all_users():
+    """Devuelve lista de (username, home_path) para todos los usuarios con home en /home/"""
+    users = []
+    if get_system() == "Linux":
+        try:
+            import pwd
+            for entry in pwd.getpwall():
+                home = Path(entry.pw_dir)
+                if home.is_relative_to(Path("/home")) and home.exists():
+                    users.append((entry.pw_name, home))
+        except Exception:
+            users.append((get_username(), Path.home()))
     else:
-        return None
+        users.append((get_username(), Path.home()))
+    return users
 
-    if not firefox_dir.exists():
-        return None
 
-    for profile in sorted(firefox_dir.iterdir()):
-        if profile.is_dir():
-            db = profile / "places.sqlite"
-            if db.exists():
-                return db
-    return None
+def get_browser_paths_for_user(username, home):
+    """Devuelve todos los historiales de navegador de un usuario dado"""
+    paths = []
+    if get_system() == "Linux":
+        candidates = [
+            (home / ".config/google-chrome/Default/History", "chrome"),
+            (home / ".config/chromium/Default/History", "chrome"),
+        ]
+        firefox_dir = home / ".mozilla/firefox"
+        if firefox_dir.exists():
+            for profile in sorted(firefox_dir.iterdir()):
+                if profile.is_dir():
+                    db = profile / "places.sqlite"
+                    if db.exists():
+                        candidates.append((db, "firefox"))
+                        break
+        for path, kind in candidates:
+            if path.exists():
+                paths.append((path, kind, username))
+    elif get_system() == "Windows":
+        candidates = [
+            (Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/User Data/Default/History", "chrome"),
+            (Path(os.environ.get("LOCALAPPDATA", "")) / "Chromium/User Data/Default/History", "chrome"),
+        ]
+        firefox_dir = Path(os.environ.get("APPDATA", "")) / "Mozilla/Firefox/Profiles"
+        if firefox_dir.exists():
+            for profile in sorted(firefox_dir.iterdir()):
+                if profile.is_dir():
+                    db = profile / "places.sqlite"
+                    if db.exists():
+                        candidates.append((db, "firefox"))
+                        break
+        for path, kind in candidates:
+            if path.exists():
+                paths.append((path, kind, username))
+    return paths
 
 
 def get_tmp_path(name):
@@ -252,33 +269,31 @@ def collect_urls(last_seen):
     new_last_seen = dict(last_seen)
     now = datetime.now()
 
-    # En Linux: leer log de dnsmasq en tiempo real (todos los navegadores)
+    # DNS tiempo real — captura todos los usuarios del sistema
     if get_system() == "Linux":
         last_pos = last_seen.get("dnsmasq_pos", 0)
         dns_urls, new_pos = read_dnsmasq_log(last_pos)
         all_urls.extend(dns_urls)
         new_last_seen["dnsmasq_pos"] = new_pos
 
-    browsers = {
-        "chrome": (get_chrome_path(), "chrome"),
-        "chromium": (get_chromium_path(), "chrome"),
-        "firefox": (get_firefox_path(), "firefox"),
-    }
-
-    for name, (db_path, kind) in browsers.items():
-        if not db_path or not db_path.exists():
-            continue
-        if get_system() == "Windows":
-            since = now - timedelta(hours=1)
-        else:
-            since = datetime.fromisoformat(last_seen[name]) if name in last_seen else now - timedelta(minutes=5)
-        if kind == "chrome":
-            urls, new_ts = read_chrome_history(db_path, since)
-        else:
-            urls, new_ts = read_firefox_history(db_path, since)
-        all_urls.extend(urls)
-        if get_system() != "Windows":
-            new_last_seen[name] = new_ts.isoformat()
+    # Historial de navegador — escanea TODOS los usuarios del sistema
+    for username, home in get_all_users():
+        for db_path, kind, uname in get_browser_paths_for_user(username, home):
+            state_key = f"{uname}_{db_path.name}"
+            if get_system() == "Windows":
+                since = now - timedelta(hours=1)
+            else:
+                since = datetime.fromisoformat(last_seen[state_key]) if state_key in last_seen else now - timedelta(minutes=5)
+            if kind == "chrome":
+                urls, new_ts = read_chrome_history(db_path, since)
+            else:
+                urls, new_ts = read_firefox_history(db_path, since)
+            # Añadir info del usuario a cada URL
+            for u in urls:
+                u["browser_user"] = uname
+            all_urls.extend(urls)
+            if get_system() != "Windows":
+                new_last_seen[state_key] = new_ts.isoformat()
 
     return all_urls, new_last_seen
 

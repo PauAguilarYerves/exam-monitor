@@ -16,7 +16,7 @@ After=network.target
 
 [Service]
 Type=simple
-User=$CURRENT_USER
+User=root
 ExecStart=/usr/bin/python3 $AGENT_SCRIPT
 Restart=always
 RestartSec=10
