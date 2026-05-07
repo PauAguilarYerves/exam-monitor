@@ -22,6 +22,30 @@ Elige opción **2 (Agente)** e introduce la IP del PC del profesor.
 
 ---
 
+## Instalación masiva con Epoptes
+
+Si el aula ya usa **Epoptes**, puedes instalar el agente en todos los PCs a la vez sin tocar ninguno manualmente.
+
+**Desde el PC del profesor — Epoptes → "Execute command":**
+
+```bash
+SERVER_IP=192.168.X.X curl -fsSL https://raw.githubusercontent.com/PauAguilarYerves/ExamMonitor/main/install.sh | sudo bash -s -- --agent
+```
+
+Sustituye `192.168.X.X` por la IP del PC del profesor (donde corre el servidor).
+
+Epoptes ejecuta el comando en todos los equipos del aula simultáneamente. En 1-2 minutos todos los agentes estarán instalados y aparecerán en el dashboard.
+
+> Si prefieres SSH manual en bucle:
+> ```bash
+> for ip in 192.168.X.{1..30}; do
+>     ssh admin@$ip "SERVER_IP=192.168.X.X curl -fsSL https://raw.githubusercontent.com/PauAguilarYerves/ExamMonitor/main/install.sh | sudo bash -s -- --agent" &
+> done
+> wait
+> ```
+
+---
+
 ## Requisitos
 
 ### PC del profesor (servidor)
