@@ -22,6 +22,27 @@ Elige opción **2 (Agente)** e introduce la IP del PC del profesor.
 
 ---
 
+## Actualización del agente
+
+Cuando publicas una nueva versión del agente, los PCs de alumnos se actualizan solos sin tocar ningún equipo manualmente.
+
+**En el PC del profesor:**
+```bash
+cd /opt/exammonitor && git pull
+sudo systemctl restart exammonitor-server
+```
+
+**Desde Epoptes — forzar actualización inmediata en todos los PCs:**
+```bash
+sudo systemctl restart exammonitor-agent
+```
+
+Al reiniciar, cada agente compara su versión con la del servidor. Si hay una versión más nueva, la descarga, valida que el código es correcto y se reinicia solo. Si la descarga falla, el agente sigue funcionando con la versión anterior.
+
+Los agentes también comprueban actualizaciones **cada 10 minutos** en segundo plano, por lo que en muchos casos ni siquiera hace falta reiniciarlos.
+
+---
+
 ## Instalación masiva con Epoptes
 
 Si el aula ya usa **Epoptes**, puedes instalar el agente en todos los PCs a la vez sin tocar ninguno manualmente.
