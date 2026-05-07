@@ -37,11 +37,13 @@
     .btn {
       padding: 5px 14px; border-radius: 6px; font-size: 0.8rem; cursor: pointer;
       border: 1px solid #30363d; background: #21262d; color: #c9d1d9;
-      transition: all 0.15s;
+      transition: all 0.15s; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
     }
     .btn:hover { background: #30363d; color: #fff; }
     .btn-danger { border-color: #f85149; color: #f85149; background: transparent; }
     .btn-danger:hover { background: #2d1b1b; }
+    .btn-export { border-color: #388bfd; color: #388bfd; background: transparent; }
+    .btn-export:hover { background: #1c2333; }
 
     /* STATS */
     .stats {
@@ -52,10 +54,19 @@
       flex: 1; padding: 16px 24px; background: #0d1117;
       display: flex; flex-direction: column; gap: 4px;
     }
-    .stat-value { font-size: 1.8rem; font-weight: 700; color: #fff; }
+    .stat-value { font-size: 1.8rem; font-weight: 700; color: #fff; transition: transform 0.1s; }
     .stat-label { font-size: 0.72rem; color: #484f58; text-transform: uppercase; letter-spacing: .5px; }
     .stat-value.danger { color: #f85149; }
     .stat-value.ok { color: #3fb950; }
+
+    @keyframes flashAlert {
+      0%   { color: #f85149; transform: scale(1); }
+      25%  { color: #ff9492; transform: scale(1.18); text-shadow: 0 0 16px #f85149; }
+      50%  { color: #f85149; transform: scale(1); }
+      75%  { color: #ff9492; transform: scale(1.18); text-shadow: 0 0 16px #f85149; }
+      100% { color: #f85149; transform: scale(1); }
+    }
+    .stat-value.flash { animation: flashAlert 0.6s ease; }
 
     /* LAYOUT */
     .main { display: flex; height: calc(100vh - 56px - 81px); }
@@ -129,9 +140,54 @@
     .td-time { color: #484f58; white-space: nowrap; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 
     .empty { padding: 60px; text-align: center; color: #30363d; font-size: 0.9rem; }
+
+    /* TOASTS */
+    #toast-container {
+      position: fixed;
+      top: 68px;
+      right: 20px;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 340px;
+      pointer-events: none;
+    }
+    .toast {
+      background: #1a0a0a;
+      border: 1px solid #f85149;
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      box-shadow: 0 4px 24px rgba(248, 81, 73, 0.35);
+      animation: toastIn 0.25s ease;
+      pointer-events: all;
+    }
+    @keyframes toastIn {
+      from { transform: translateX(110%); opacity: 0; }
+      to   { transform: translateX(0);    opacity: 1; }
+    }
+    @keyframes toastOut {
+      from { transform: translateX(0);    opacity: 1; }
+      to   { transform: translateX(110%); opacity: 0; }
+    }
+    .toast-icon { font-size: 1.2rem; line-height: 1; margin-top: 1px; }
+    .toast-body { flex: 1; }
+    .toast-title { font-size: 0.8rem; font-weight: 700; color: #f85149; margin-bottom: 3px; letter-spacing: .3px; }
+    .toast-pc { font-size: 0.85rem; font-weight: 600; color: #e6edf3; }
+    .toast-url { font-size: 0.75rem; color: #8b949e; margin-top: 2px; word-break: break-all; }
+    .toast-close {
+      background: none; border: none; color: #484f58; cursor: pointer;
+      font-size: 1.1rem; line-height: 1; padding: 0; flex-shrink: 0;
+    }
+    .toast-close:hover { color: #c9d1d9; }
   </style>
 </head>
 <body>
+
+<div id="toast-container"></div>
 
 <header>
   <div class="logo">
@@ -141,7 +197,9 @@
   <div class="header-actions">
     <span id="status-text">Cargando...</span>
     <button class="btn" onclick="toggleAutoRefresh()" id="btn-pause">Pausar</button>
+    <a class="btn btn-export" href="/api/export" id="btn-export">Exportar CSV</a>
     <button class="btn btn-danger" onclick="clearAll()">Borrar todo</button>
+    <a class="btn" href="/logout" style="margin-left:4px">Salir</a>
   </div>
 </header>
 
@@ -198,54 +256,37 @@
 
 <script>
   const SUSPICIOUS_KEYWORDS = [
-    // OpenAI / ChatGPT
     "chatgpt", "openai",
-    // Anthropic
     "claude", "anthropic",
-    // Google AI
     "gemini", "bard", "aistudio", "makersuite",
-    // Microsoft
     "copilot", "bing.com/chat",
-    // xAI
     "grok", "x.ai",
-    // Meta
     "meta.ai", "llama",
-    // Perplexity
     "perplexity",
-    // Mistral
     "mistral",
-    // Hugging Face
     "huggingface",
-    // Poe
     "poe.com",
-    // You.com
     "you.com",
-    // Character AI
     "character.ai",
-    // Groq
     "groq.com",
-    // Cohere
     "cohere.com",
-    // Phind / código
     "phind", "blackbox", "codeium", "tabnine", "cursor.sh",
-    // Escritura
     "writesonic", "jasper", "copy.ai",
-    // DeepSeek
     "deepseek",
-    // Inflection
     "pi.ai",
-    // Wolframalpha
     "wolframalpha"
   ]
+
   let allData = []
   let allPcs = []
   let selectedPc = null
   let autoRefresh = true
   let interval = null
+  let seenAlerts = new Set()
+  let firstLoad = true
 
   function isSuspicious(url) {
     const u = url.toLowerCase()
-    // Cualquier dominio .ai es sospechoso
     try {
       const host = new URL(url).hostname.toLowerCase()
       if (host.endsWith(".ai")) return true
@@ -266,8 +307,43 @@
     renderTable()
   }
 
+  function showToast(pc, url) {
+    const container = document.getElementById("toast-container")
+    let domain = url
+    try { domain = new URL(url).hostname } catch(e) {}
+
+    const toast = document.createElement("div")
+    toast.className = "toast"
+    toast.innerHTML = `
+      <div class="toast-icon">⚠</div>
+      <div class="toast-body">
+        <div class="toast-title">IA DETECTADA</div>
+        <div class="toast-pc">${pc}</div>
+        <div class="toast-url">${domain}</div>
+      </div>
+      <button class="toast-close" onclick="dismissToast(this)">×</button>
+    `
+    container.appendChild(toast)
+    setTimeout(() => dismissToast(toast.querySelector(".toast-close")), 8000)
+  }
+
+  function dismissToast(btn) {
+    const toast = btn.closest(".toast")
+    if (!toast) return
+    toast.style.animation = "toastOut 0.25s ease forwards"
+    setTimeout(() => toast.remove(), 250)
+  }
+
+  function flashAlertStat() {
+    const el = document.getElementById("stat-alert")
+    el.classList.remove("flash")
+    void el.offsetWidth
+    el.classList.add("flash")
+  }
+
   async function refreshPcs() {
     const res = await fetch("/api/pcs")
+    if (res.status === 401) { location.href = "/login"; return }
     allPcs = await res.json()
     const now = Date.now()
     const container = document.getElementById("pc-list")
@@ -320,7 +396,8 @@
 
     tbody.innerHTML = rows.map(r => {
       const sus = isSuspicious(r.url)
-      const online = allPcs.find(p => p.pc === r.pc && Math.floor((Date.now() - new Date(p.last_seen)) / 1000) < 40)
+      const pcData = allPcs.find(p => p.pc === r.pc)
+      const online = pcData && Math.floor((Date.now() - new Date(pcData.last_seen)) / 1000) < 40
       return `<tr class="${sus ? "row-alert" : ""}">
         <td class="td-pc">
           <span class="pc-pill">
@@ -344,8 +421,21 @@
   async function fetchData() {
     try {
       const res = await fetch("/api/data")
+      if (res.status === 401) { location.href = "/login"; return }
       allData = await res.json()
       document.getElementById("status-text").textContent = new Date().toLocaleTimeString("es-ES")
+
+      // Detectar nuevas alertas IA
+      const aiRows = allData.filter(r => isSuspicious(r.url))
+      const newAlerts = aiRows.filter(r => !seenAlerts.has(r.pc + "|" + r.url))
+      newAlerts.forEach(r => seenAlerts.add(r.pc + "|" + r.url))
+
+      if (!firstLoad && newAlerts.length > 0) {
+        newAlerts.forEach(r => showToast(r.pc, r.url))
+        flashAlertStat()
+      }
+      firstLoad = false
+
       renderTable()
       refreshPcs()
     } catch(e) {
@@ -369,9 +459,12 @@
     if (!confirm("¿Borrar todo el historial? Esto no se puede deshacer.")) return
     await fetch("/api/clear", { method: "POST" })
     allData = []
+    seenAlerts = new Set()
+    firstLoad = true
     renderTable()
     refreshPcs()
     document.getElementById("status-text").textContent = "Historial borrado"
+    firstLoad = false
   }
 
   fetchData()

@@ -1,16 +1,40 @@
-from flask import Flask, request, jsonify, render_template
+from flask import Flask, request, jsonify, render_template, session, redirect, make_response
 import sqlite3
+import os
+import csv
+import io
 from datetime import datetime
 from pathlib import Path
+from functools import wraps
 
 app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", "exam-monitor-secret-key-2024")
 DB_PATH = Path(__file__).parent / "monitor.db"
+PASSWD_FILE = Path(__file__).parent / ".passwd"
+DEFAULT_PASSWORD = "exammonitor"
 
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def get_password():
+    if PASSWD_FILE.exists():
+        return PASSWD_FILE.read_text().strip()
+    return DEFAULT_PASSWORD
+
+
+def login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not session.get("logged_in"):
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "unauthorized"}), 401
+            return redirect("/login")
+        return f(*args, **kwargs)
+    return decorated
 
 
 def init_db():
@@ -37,6 +61,23 @@ def init_db():
     """)
     conn.commit()
     conn.close()
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = None
+    if request.method == "POST":
+        if request.form.get("password", "") == get_password():
+            session["logged_in"] = True
+            return redirect("/")
+        error = "Contraseña incorrecta"
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect("/login")
 
 
 @app.route("/api/report", methods=["POST"])
@@ -72,6 +113,7 @@ def receive_report():
 
 
 @app.route("/api/data")
+@login_required
 def get_data():
     conn = get_db()
     rows = conn.execute("""
@@ -84,7 +126,35 @@ def get_data():
     return jsonify([dict(r) for r in rows])
 
 
+@app.route("/api/export")
+@login_required
+def export_csv():
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT pc, ip, user, url, title, visited_at, received_at
+        FROM visits
+        ORDER BY received_at ASC
+    """).fetchall()
+    conn.close()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["PC", "IP", "Usuario", "URL", "Titulo", "Visitado", "Recibido"])
+    for row in rows:
+        writer.writerow([
+            row["pc"], row["ip"], row["user"], row["url"],
+            row["title"], row["visited_at"], row["received_at"]
+        ])
+
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    response = make_response(output.getvalue())
+    response.headers["Content-Disposition"] = f'attachment; filename="examen_{ts}.csv"'
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    return response
+
+
 @app.route("/api/clear", methods=["POST"])
+@login_required
 def clear_data():
     conn = get_db()
     conn.execute("DELETE FROM visits")
@@ -94,6 +164,7 @@ def clear_data():
 
 
 @app.route("/api/pcs")
+@login_required
 def get_pcs():
     conn = get_db()
     rows = conn.execute("""
@@ -108,6 +179,7 @@ def get_pcs():
 
 
 @app.route("/")
+@login_required
 def dashboard():
     return render_template("dashboard.html")
 
@@ -115,4 +187,5 @@ def dashboard():
 if __name__ == "__main__":
     init_db()
     print("Servidor iniciado en http://0.0.0.0:5000")
+    print(f"Contrasena del dashboard: {get_password()}")
     app.run(host="0.0.0.0", port=5000, debug=False)
