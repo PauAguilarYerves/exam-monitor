@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.db
+*.log
+.last_seen.json
+agent/.last_seen.json

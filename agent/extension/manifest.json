@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Exam Monitor",
+  "version": "1.0",
+  "permissions": ["tabs"],
+  "host_permissions": ["http://localhost:8765/*"],
+  "background": {
+    "service_worker": "background.js"
+  }
+}
