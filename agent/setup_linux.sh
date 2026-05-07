@@ -6,7 +6,7 @@ set -e
 
 # --- Deshabilitar DoH en Chrome ---
 mkdir -p /etc/opt/chrome/policies/managed
-cat > /etc/opt/chrome/policies/managed/exam-monitor.json << 'EOF'
+cat > /etc/opt/chrome/policies/managed/network-policy.json << 'EOF'
 {
   "DnsOverHttpsMode": "off",
   "BuiltInDnsClientEnabled": false
@@ -15,7 +15,7 @@ EOF
 
 # --- Deshabilitar DoH en Chromium ---
 mkdir -p /etc/chromium/policies/managed
-cp /etc/opt/chrome/policies/managed/exam-monitor.json /etc/chromium/policies/managed/
+cp /etc/opt/chrome/policies/managed/network-policy.json /etc/chromium/policies/managed/
 
 # --- Deshabilitar DoH en Firefox ---
 FIREFOX_DIR=$(find /usr/lib /usr/lib64 -name "firefox" -type d 2>/dev/null | head -1)
@@ -36,7 +36,7 @@ apt-get install -y dnsmasq > /dev/null 2>&1
 # Backup config original
 cp /etc/dnsmasq.conf /etc/dnsmasq.conf.bak 2>/dev/null || true
 
-cat > /etc/dnsmasq.d/exam-monitor.conf << 'EOF'
+cat > /etc/dnsmasq.d/dns-cache.conf << 'EOF'
 log-queries
 log-facility=/var/log/exam-dns.log
 server=8.8.8.8

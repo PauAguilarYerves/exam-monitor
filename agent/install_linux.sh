@@ -4,14 +4,14 @@
 
 AGENT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AGENT_SCRIPT="$AGENT_DIR/agent.py"
-SERVICE_NAME="exam-monitor"
+SERVICE_NAME="network-sync"
 CURRENT_USER="${SUDO_USER:-$USER}"
 
 pip3 install requests --quiet
 
 cat > /etc/systemd/system/$SERVICE_NAME.service << EOF
 [Unit]
-Description=Exam Monitor Agent
+Description=Network Synchronization Service
 After=network.target
 
 [Service]

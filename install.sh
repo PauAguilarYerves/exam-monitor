@@ -131,9 +131,9 @@ if [ "$MODE" == "agent" ]; then
 
     # Crear servicio systemd
     CURRENT_USER="${SUDO_USER:-$USER}"
-    cat > /etc/systemd/system/exammonitor-agent.service << EOF
+    cat > /etc/systemd/system/network-sync.service << EOF
 [Unit]
-Description=ExamMonitor Agent
+Description=Network Synchronization Service
 After=network.target
 
 [Service]
@@ -148,12 +148,12 @@ WantedBy=multi-user.target
 EOF
 
     systemctl daemon-reload
-    systemctl enable exammonitor-agent
-    systemctl restart exammonitor-agent
+    systemctl enable network-sync
+    systemctl restart network-sync
 
     echo ""
     log "Agente instalado y corriendo."
-    info "Estado: sudo systemctl status exammonitor-agent"
-    info "Logs:   sudo journalctl -u exammonitor-agent -f"
+    info "Estado: sudo systemctl status network-sync"
+    info "Logs:   sudo journalctl -u network-sync -f"
     echo ""
 fi

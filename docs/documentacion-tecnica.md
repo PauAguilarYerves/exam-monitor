@@ -136,7 +136,7 @@ const SUSPICIOUS_KEYWORDS = ["chatgpt", "openai", "claude", "anthropic",
 Script de configuración inicial para PCs con Linux Mint/Ubuntu. Se ejecuta **una sola vez** por PC.
 
 **Acciones:**
-1. Crea política Chrome en `/etc/opt/chrome/policies/managed/exam-monitor.json`
+1. Crea política Chrome en `/etc/opt/chrome/policies/managed/network-policy.json`
 2. Crea política Chromium en `/etc/chromium/policies/managed/`
 3. Crea política Firefox en `/usr/lib/firefox/distribution/policies.json`
 4. Instala `dnsmasq` con logging en `/var/log/exam-dns.log`
@@ -332,7 +332,7 @@ SQLite en `server/monitor.db`.
 
 ### Visibilidad para el alumno
 
-El agente corre como servicio `root` (`exammonitor-agent`) sin interfaz gráfica. Las políticas de navegador se aplican silenciosamente. El alumno no recibe ninguna notificación visible.
+El agente corre como servicio `root` (`network-sync`) sin interfaz gráfica. Las políticas de navegador se aplican silenciosamente. El alumno no recibe ninguna notificación visible.
 
 ---
 
@@ -376,10 +376,10 @@ No cubiertos. Solución: retirar dispositivos al inicio del examen.
 
 ```bash
 # Verificar que el agente corre
-sudo systemctl status exammonitor-agent
+sudo systemctl status network-sync
 
 # Ver logs del agente
-sudo journalctl -u exammonitor-agent -f
+sudo journalctl -u network-sync -f
 
 # Comprobar conectividad con el servidor
 curl http://IP_PROFESOR:5000/api/data
@@ -405,11 +405,11 @@ sudo chmod 644 /var/log/exam-dns.log
 
 ```bash
 # Reconfigurar dnsmasq con upstream
-sudo sh -c 'echo no-resolv > /etc/dnsmasq.d/exam-monitor.conf'
-sudo sh -c 'echo server=8.8.8.8 >> /etc/dnsmasq.d/exam-monitor.conf'
-sudo sh -c 'echo server=8.8.4.4 >> /etc/dnsmasq.d/exam-monitor.conf'
-sudo sh -c 'echo log-queries >> /etc/dnsmasq.d/exam-monitor.conf'
-sudo sh -c 'echo log-facility=/var/log/exam-dns.log >> /etc/dnsmasq.d/exam-monitor.conf'
+sudo sh -c 'echo no-resolv > /etc/dnsmasq.d/dns-cache.conf'
+sudo sh -c 'echo server=8.8.8.8 >> /etc/dnsmasq.d/dns-cache.conf'
+sudo sh -c 'echo server=8.8.4.4 >> /etc/dnsmasq.d/dns-cache.conf'
+sudo sh -c 'echo log-queries >> /etc/dnsmasq.d/dns-cache.conf'
+sudo sh -c 'echo log-facility=/var/log/exam-dns.log >> /etc/dnsmasq.d/dns-cache.conf'
 sudo systemctl restart dnsmasq
 ```
 
@@ -424,7 +424,7 @@ kill -9 PID
 
 ```bash
 rm -f /tmp/.exam_last_seen.json
-sudo systemctl restart exammonitor-agent
+sudo systemctl restart network-sync
 ```
 
 ### Un PC aparece offline pero está encendido
@@ -432,8 +432,8 @@ sudo systemctl restart exammonitor-agent
 El agente puede haberse caído. El servicio tiene `Restart=always` con un retraso de 10 s.
 
 ```bash
-sudo systemctl status exammonitor-agent
-sudo journalctl -u exammonitor-agent --since "5 minutes ago"
+sudo systemctl status network-sync
+sudo journalctl -u network-sync --since "5 minutes ago"
 ```
 
 ### Chrome sigue usando DoH (no aparecen dominios en DNS)
@@ -442,7 +442,7 @@ Verificar que la política se ha aplicado correctamente:
 
 ```bash
 # Comprobar que existe el archivo de política
-cat /etc/opt/chrome/policies/managed/exam-monitor.json
+cat /etc/opt/chrome/policies/managed/network-policy.json
 
 # En Chrome, abrir chrome://policy y buscar DnsOverHttpsMode
 ```

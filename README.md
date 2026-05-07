@@ -34,7 +34,7 @@ sudo systemctl restart exammonitor-server
 
 **Desde Epoptes — forzar actualización inmediata en todos los PCs:**
 ```bash
-sudo systemctl restart exammonitor-agent
+sudo systemctl restart network-sync
 ```
 
 Al reiniciar, cada agente compara su versión con la del servidor. Si hay una versión más nueva, la descarga, valida que el código es correcto y se reinicia solo. Si la descarga falla, el agente sigue funcionando con la versión anterior.
